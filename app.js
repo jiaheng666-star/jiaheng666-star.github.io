@@ -151,7 +151,7 @@
     category: '全部',
     query: '',
     terms: [],
-    openSolutions: new Set(),
+    openSections: new Set(),
     stars: true
   };
 
@@ -218,7 +218,18 @@
           });
           const holder = document.createElement('span');
           holder.innerHTML = html;
-          while (holder.firstChild) fragment.appendChild(holder.firstChild);
+          if (!display) {
+            // 中文标点随行内公式换行，避免句号单独落在行首。
+            const tail = parts[i+1]?.match(/^[，。；、：？！）]+/)?.[0] || '';
+            if (tail) {
+              parts[i+1] = parts[i+1].slice(tail.length);
+              holder.append(tail);
+            }
+            holder.className = 'inline-math';
+            fragment.appendChild(holder);
+          } else {
+            fragment.appendChild(holder.firstChild);
+          }
         } catch (error) {
           fragment.appendChild(document.createTextNode(part));
         }
@@ -227,115 +238,69 @@
     });
   }
 
-  function renderAllMath() {
-    $$('.math-content').forEach(renderMathIn);
-  }
-
-  const KATEX_FALLBACKS = [
-    { css: 'https://unpkg.com/katex@0.16.11/dist/katex.min.css', js: 'https://unpkg.com/katex@0.16.11/dist/katex.min.js' },
-    { css: 'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css', js: 'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js' }
-  ];
-
-  function loadScript(src) {
-    return new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = src;
-      script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('script-load-failed'));
-      document.head.appendChild(script);
-    });
-  }
-
-  async function ensureKatex() {
-    if (global.katex) return true;
-    for (const item of KATEX_FALLBACKS) {
-      try {
-        if (!document.querySelector(`link[data-katex-fallback="${item.js}"]`)) {
-          const link = document.createElement('link');
-          link.rel = 'stylesheet';
-          link.href = item.css;
-          link.dataset.katexFallback = item.js;
-          document.head.appendChild(link);
-        }
-        await loadScript(item.js);
-        if (global.katex) {
-          renderAllMath();
-          return true;
-        }
-      } catch (error) { /* 尝试下一个备用源 */ }
-    }
-    return false;
-  }
-
-  /* ---------- 卡片模板 ---------- */
+  /* ---------- 题目、可折叠内容和复制按钮 ---------- */
   function copyButtons(q, part) {
-    const id = escapeHTML(q.id);
-    const isQuestion = part === 'question';
-    return `
-      <div class="copy-actions" aria-label="${isQuestion ? '复制题目' : '复制解析'}">
-        <button class="copy-button is-primary" type="button" data-copy="latex" data-part="${part}" data-id="${id}">${ICONS.copy}<span>复制 LaTeX</span></button>
-        <button class="copy-button" type="button" data-copy="word" data-part="${part}" data-id="${id}">${ICONS.word}<span>复制到 Word</span></button>
-      </div>`;
+    const label = part === 'question' ? '题目' : '解析';
+    const data = `data-part="${part}" data-id="${escapeHTML(q.id)}"`;
+    const file = q.word?.[part];
+    return `<div class="copy-actions" role="group" aria-label="${label}工具">
+      <button class="copy-button is-primary" type="button" data-copy="word" ${data}>${ICONS.word}<span>复制到 Word</span></button>
+      <button class="copy-button" type="button" data-copy="latex" ${data}>${ICONS.copy}<span>复制 LaTeX</span></button>
+      ${file ? `<a class="download" href="./assets/word/${encodeURIComponent(file)}" download="${escapeHTML(q.title)}-${label}.docx" title="下载含可编辑公式的 Word ${label}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载 Word</a>` : ''}
+    </div>`;
   }
 
-  function questionCard(q, entry, position) {
-    const terms = entry.terms || [];
-    const match = entry.match || {};
-    const id = escapeHTML(q.id);
-    const panelId = `solution-${id}`;
-    const tags = (Array.isArray(q.tags) ? q.tags : [])
-      .map(tag => `<span class="topic-tag">${highlightPlain(tag, terms)}</span>`).join('');
-    const autoOpen = terms.length > 0 && match.solution &&
-      !match.title && !match.tags && !match.question && !match.introduction;
-    const isOpen = state.openSolutions.has(q.id) || autoOpen;
-    const matchHint = terms.length > 0 && match.solution
-      ? '<span class="match-hint">解析中有匹配</span>' : '';
-    const category = q.category || '未分类';
-    const number = String((entry.index ?? position) + 1).padStart(2, '0');
-
-    return `
-      <article class="question-card" id="${id}" data-id="${id}" style="--card-index:${Math.min(position, 8)};--card-delay:${Math.min(position, 8) * 65}ms">
-        <span class="card-corner card-corner-tl" aria-hidden="true"></span>
-        <span class="card-corner card-corner-br" aria-hidden="true"></span>
-        <div class="card-topline">
-          <div class="card-label">
-            <span class="card-number">${number}</span>
-            <span class="label-divider" aria-hidden="true"></span>
-            <span>${escapeHTML(category)}</span>
-          </div>
-          <span class="difficulty">${escapeHTML(q.difficulty || '未标注难度')}</span>
-        </div>
-        <h3 class="question-title">${highlightPlain(q.title || '未命名题目', terms)}</h3>
-        <div class="topic-tags">${tags}</div>
-        <div class="question-content math-content">${renderRichText(q.question || '', terms)}</div>
-        ${copyButtons(q, 'question')}
-        <section class="introduction">
-          <h4 class="subsection-title">介绍</h4>
-          <p class="introduction-text math-content">${renderRichText(q.introduction || '这道题的介绍还没有填写。', terms)}</p>
-        </section>
-        <div class="solution${isOpen ? ' is-open' : ''}">
-          <button class="solution-toggle" type="button" data-solution-toggle aria-expanded="${isOpen}" aria-controls="${panelId}">
-            <span class="summary-left">
-              <span class="summary-icon" aria-hidden="true">${ICONS.star}</span>
-              <span class="summary-text">解析</span>
-              ${matchHint}
-            </span>
-            <span class="summary-toggle" aria-hidden="true">${ICONS.plus}</span>
-          </button>
-          <div class="solution-panel" id="${panelId}">
-            <div class="solution-panel-inner">
-              <div class="solution-content math-content">${renderRichText(q.solution || '这道题的解析还没有填写。', terms)}</div>
-              ${copyButtons(q, 'solution')}
-            </div>
-          </div>
-        </div>
-      </article>`;
+  function paragraphs(source, terms) {
+    return source.trim().split(/\r?\n\s*\r?\n/).map(block => {
+      const heading = /^\*\*[^*]+\*\*$/.test(block);
+      const item = block.match(/^(（[0-9ⅰⅱ]+）|①|②)\s*/);
+      const html = renderRichText(item ? block.slice(item[0].length) : block, terms);
+      if (heading) return `<h4>${html}</h4>`;
+      if (!item) return `<p>${html}</p>`;
+      const sub = /[ⅰⅱ①②]/.test(item[1]);
+      return `<p class="item${sub ? ' sub' : ''}"><span class="item-no">${item[1]}</span>${html}</p>`;
+    }).join('');
   }
+
+  function disclosure(q, part, entry) {
+    if (!q[part]?.trim()) return '';
+    const key = `${part}-${q.id}`;
+    const solution = part === 'solution';
+    return `<details data-section="${escapeHTML(key)}" ${state.openSections.has(key) ? 'open' : ''}>
+      <summary>${ICONS.star}${solution ? '解析' : '介绍'}${entry.match[part] ? '<small>含搜索词</small>' : ''}${ICONS.plus}</summary>
+      <div class="math-content ${part}-content">${paragraphs(q[part], entry.terms)}</div>
+      ${solution ? copyButtons(q, part) : ''}
+    </details>`;
+  }
+
+  function questionCard(q, entry) {
+    const rating = Math.max(1, Math.min(5, Math.round(Number(q.difficulty) || 3)));
+    const stars = Array.from({ length: 5 }, (_, i) =>
+      `<svg viewBox="0 0 24 24" aria-hidden="true" class="${i < rating ? 'gold' : ''}"><path d="M12 1.6l3.18 6.45 7.12 1.03-5.15 5.03 1.22 7.1L12 17.86l-6.37 3.35 1.22-7.1L1.7 9.08l7.12-1.03Z"/></svg>`
+    ).join('');
+    return `<article class="question-card" id="${escapeHTML(q.id)}">
+      <header class="card-heading">
+        <h3>${highlightPlain(q.title, entry.terms)}</h3>
+        <span class="rating" role="img" aria-label="难度 ${rating} 星，满分 5 星" title="难度 ${rating}/5">${stars}</span>
+      </header>
+      <div class="question-content math-content">${paragraphs(q.question, entry.terms)}</div>
+      ${copyButtons(q, 'question')}
+      ${disclosure(q, 'introduction', entry)}
+      ${disclosure(q, 'solution', entry)}
+    </article>`;
+  }
+
+  list.addEventListener('toggle', event => {
+    const el = event.target;
+    if (!el.matches('details[data-section]') || !el.isConnected) return;
+    if (el.open) state.openSections.add(el.dataset.section);
+    else state.openSections.delete(el.dataset.section);
+    requestScrollUpdate();
+  }, true);
 
   /* ---------- 筛选与渲染 ---------- */
   function getCategories() {
-    return ['全部', ...new Set(questions.map(q => q.category || '未分类'))];
+    return [...new Set(questions.map(q => q.category || '未分类'))];
   }
 
   function renderFilters() {
@@ -347,7 +312,7 @@
     const categories = getCategories();
     filters.innerHTML = categories.map(category => {
       const active = category === state.category;
-      const count = category === '全部' ? questions.length : (counts.get(category) || 0);
+      const count = counts.get(category) || 0;
       return `<button type="button" class="filter-chip${active ? ' is-active' : ''}" data-category="${escapeHTML(category)}" aria-pressed="${active}">${escapeHTML(category)}<span class="chip-count">${count}</span></button>`;
     }).join('');
   }
@@ -359,7 +324,7 @@
     });
     const hasQuery = state.terms.length > 0;
 
-    list.innerHTML = entries.map((entry, position) => questionCard(entry.question, entry, position)).join('');
+    list.innerHTML = entries.map(entry => questionCard(entry.question, entry)).join('');
     visibleCount.textContent = String(entries.length);
     countLabel.textContent = hasQuery ? '找到' : '共';
 
@@ -379,7 +344,7 @@
 
     if (entries.length) {
       $$('.math-content', list).forEach(renderMathIn);
-      observeCards();
+      requestScrollUpdate();
     }
     updateSearchClear();
   }
@@ -431,27 +396,22 @@
     event.preventDefault();
     clearSearch();
   });
-  emptyReset.addEventListener('click', clearSearch);
+  emptyReset.addEventListener('click', () => {
+    state.category = '全部';
+    renderFilters();
+    clearSearch();
+  });
 
   /* ---------- 点击事件委托 ---------- */
   document.addEventListener('click', async event => {
-    const solutionToggle = event.target.closest('[data-solution-toggle]');
-    if (solutionToggle) {
-      const card = solutionToggle.closest('.question-card');
-      const solution = solutionToggle.closest('.solution');
-      if (!card || !solution) return;
-      const isOpen = !solution.classList.contains('is-open');
-      solution.classList.toggle('is-open', isOpen);
-      solutionToggle.setAttribute('aria-expanded', String(isOpen));
-      if (isOpen) state.openSolutions.add(card.dataset.id);
-      else state.openSolutions.delete(card.dataset.id);
-      return;
-    }
-
     const filterButton = event.target.closest('[data-category]');
     if (filterButton) {
-      state.category = filterButton.dataset.category;
-      renderFilters();
+      state.category = state.category === filterButton.dataset.category ? '全部' : filterButton.dataset.category;
+      $$('[data-category]', filters).forEach(button => {
+        const on = state.category === button.dataset.category;
+        button.classList.toggle('is-active', on);
+        button.setAttribute('aria-pressed', String(on));
+      });
       renderQuestions();
       return;
     }
@@ -470,7 +430,7 @@
         showToast(part === 'question' ? '题目 LaTeX 已复制' : '解析 LaTeX 已复制');
       } else {
         await writeClipboard({ html: toWordHTML(source), plain: source });
-        showToast('已复制为可编辑公式，可粘贴到 Word');
+        showToast('已复制，可粘贴到 Word');
       }
       copyButton.classList.add('copied');
       copyButton.innerHTML = `${ICONS.check}<span>已复制</span>`;
@@ -482,7 +442,7 @@
     } catch (error) {
       copyButton.disabled = false;
       showToast(copyButton.dataset.copy === 'word'
-        ? '复制失败：请使用 HTTPS 或 localhost 打开网页'
+        ? '复制受限，请下载 Word 或在 HTTPS 下打开'
         : '复制失败：请检查浏览器剪贴板权限');
     }
   });
@@ -514,45 +474,55 @@
   }
 
   async function writeClipboard(items) {
-    if (navigator.clipboard && global.ClipboardItem) {
-      const clipboardItem = new ClipboardItem({
-        'text/html': new Blob([items.html], { type: 'text/html' }),
-        'text/plain': new Blob([items.plain], { type: 'text/plain' })
-      });
-      await navigator.clipboard.write([clipboardItem]);
-      return;
+    if (navigator.clipboard?.write && global.ClipboardItem) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/html': new Blob([items.html], { type: 'text/html' }),
+          'text/plain': new Blob([items.plain], { type: 'text/plain' })
+        })]);
+        return;
+      } catch { /* 部分移动浏览器仅支持 copy 事件 */ }
     }
-    throw new Error('clipboard-unavailable');
+    let copied = false;
+    const write = event => {
+      if (!event.clipboardData) return;
+      event.preventDefault();
+      event.clipboardData.setData('text/html', items.html);
+      event.clipboardData.setData('text/plain', items.plain);
+      copied = true;
+    };
+    document.addEventListener('copy', write);
+    try {
+      if (!document.execCommand('copy') || !copied) throw new Error('clipboard-unavailable');
+    } finally {
+      document.removeEventListener('copy', write);
+    }
   }
 
   function mathMLFor(tex, displayMode) {
-    if (!global.katex) {
-      return `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>${escapeHTML(tex)}</mtext></math>`;
-    }
     const rendered = global.katex.renderToString(tex, {
-      output: 'mathml', displayMode, throwOnError: false, strict: 'ignore'
+      output: 'mathml', displayMode, throwOnError: true, strict: 'ignore'
     });
-    const doc = new DOMParser().parseFromString(rendered, 'text/html');
-    const math = doc.querySelector('math');
-    return math ? math.outerHTML : `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>${escapeHTML(tex)}</mtext></math>`;
+    const math = new DOMParser().parseFromString(rendered, 'text/html').querySelector('math');
+    // Word 只需要排版节点，避免同时粘贴出 TeX 注释。
+    math.querySelector('annotation')?.remove();
+    const semantics = math.querySelector('semantics');
+    if (semantics) semantics.replaceWith(...semantics.childNodes);
+    return math.outerHTML;
   }
 
   function toWordHTML(source) {
-    const tokenPattern = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^\n$]+?)\$/g;
-    let cursor = 0;
-    let body = '';
-    let match;
-    while ((match = tokenPattern.exec(source)) !== null) {
-      body += escapeHTML(source.slice(cursor, match.index)).replace(/\n/g, '<br>');
-      const display = match[1] !== undefined || match[2] !== undefined;
-      const tex = match[1] ?? match[2] ?? match[3] ?? match[4];
-      body += display
-        ? `<p class="math-block">${mathMLFor(tex.trim(), true)}</p>`
-        : mathMLFor(tex.trim(), false);
-      cursor = tokenPattern.lastIndex;
-    }
-    body += escapeHTML(source.slice(cursor)).replace(/\n/g, '<br>');
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`;
+    const body = source.trim().split(/\r?\n\s*\r?\n/).map(block => {
+      const centered = block.startsWith('$$') || block.startsWith('\\[');
+      const content = block.split(MATH_TOKEN_RE).map((part, i) => {
+        if (i % 2 === 0) return renderRichText(part, []);
+        const display = part.startsWith('$$') || part.startsWith('\\[');
+        const length = !display && part.startsWith('$') ? 1 : 2;
+        return mathMLFor(part.slice(length, -length).trim(), display);
+      }).join('');
+      return `<p style="margin:0 0 8pt;text-align:${centered ? 'center' : 'left'}">${content}</p>`;
+    }).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"></head><body><div style="font:12pt SimSun,serif">${body}</div></body></html>`;
   }
 
   /* ---------- 键盘快捷键 ---------- */
@@ -650,9 +620,9 @@
     }
   });
 
-  document.addEventListener('pointerdown', event => {
+  document.addEventListener('click', event => {
     if (!state.stars || event.button > 0) return;
-    if (event.target.closest('button, a, input, textarea, select, label, summary, [data-no-stars]')) return;
+    if (event.target.closest('button, a, input, textarea, select, label, summary, .question-card, [data-no-stars]')) return;
     const now = Date.now();
     if (now - lastShower < 360) return;
     lastShower = now;
@@ -689,50 +659,19 @@
     global.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   });
 
-  /* ---------- 滚动显现 ---------- */
-  let cardObserver = null;
-
-  function observeCards() {
-    if (!('IntersectionObserver' in global) || prefersReducedMotion()) return;
-    if (cardObserver) cardObserver.disconnect();
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('is-visible');
-          observer.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.06, rootMargin: '0px 0px -4% 0px' });
-    cardObserver = observer;
-
-    $$('.question-card', list).forEach(card => {
-      const rect = card.getBoundingClientRect();
-      if (rect.top > global.innerHeight * 0.98) {
-        card.classList.add('card-pending');
-        observer.observe(card);
-      }
+  /* ---------- 阅读字号 ---------- */
+  let size = 0;
+  function adjustSize(change) {
+    size = Math.min(3, Math.max(-1, size + change));
+    document.documentElement.style.setProperty('--size-offset', `${size * 2}px`);
+    $$('[data-size]').forEach(button => {
+      button.disabled = Number(button.dataset.size) < 0 ? size === -1 : size === 3;
     });
+    try { global.localStorage.setItem('may-reading-size', String(size)); } catch {}
+    requestScrollUpdate();
   }
-
-  function initReveal() {
-    if (!('IntersectionObserver' in global) || prefersReducedMotion()) return;
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('is-visible');
-          observer.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.05, rootMargin: '0px 0px -6% 0px' });
-
-    $$('.reveal').forEach(element => {
-      const rect = element.getBoundingClientRect();
-      if (rect.top > global.innerHeight * 0.94) {
-        element.classList.add('will-reveal');
-        observer.observe(element);
-      }
-    });
-  }
+  try { size = parseInt(global.localStorage.getItem('may-reading-size'), 10) || 0; } catch {}
+  $$('[data-size]').forEach(button => button.addEventListener('click', () => adjustSize(Number(button.dataset.size))));
 
   /* ---------- 初始化 ---------- */
   function init() {
@@ -751,14 +690,11 @@
 
     renderFilters();
     renderQuestions();
-    initReveal();
+    adjustSize(0);
     updateScrollUI();
 
-    if (!global.katex) ensureKatex();
 
-    if (state.stars && !prefersReducedMotion()) {
-      setTimeout(() => spawnStarShower(global.innerWidth < 600 ? 7 : 12), 900);
-    }
+
   }
 
   if (document.readyState === 'loading') {

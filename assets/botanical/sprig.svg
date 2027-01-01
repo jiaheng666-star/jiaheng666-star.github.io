@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 114 20" fill="#ad803a">
+  <g id="twig">
+    <path d="M49 10C36 16 23 6 10 10M41 12Q35 10 31 5" fill="none" stroke="#b28a50" stroke-width=".85"/>
+    <path d="M50 9Q44 9 42 4Q47 4 50 9M39 12Q33 17 28 15Q32 12 39 12M34 8Q27 7 26 3Q31 3 34 8M24 9Q18 9 16 6Q21 5 24 9"/>
+    <circle cx="7" cy="10" r="1.25"/>
+    <circle cx="23" cy="13" r="1"/>
+  </g>
+  <use href="#twig" transform="translate(114 0) scale(-1 1)"/>
+  <path d="M57 2Q57 9 63 10Q57 11 57 18Q57 11 51 10Q57 9 57 2Z"/>
+</svg>
