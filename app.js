@@ -565,33 +565,41 @@
     return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${STAR_PATH}" fill="#f5c22e"/><path d="${STAR_PATH}" fill="#fff3b0" opacity=".85" transform="translate(12 12) scale(.46) translate(-12 -12)"/></svg>`;
   }
 
-  function spawnStarShower(count) {
-    if (!state.stars) return;
+  function spawnStarShower(count, touch) {
+    if (!state.stars || prefersReducedMotion()) return;
     const small = global.innerWidth < 600;
     const total = count || (small ? 9 : 16);
-    const now = Date.now();
+    // 连续滑动时优先保留指尖附近的新星星。
+    const active = document.getElementsByClassName('falling-star');
+    while (active.length + total > 44) active[0].remove();
+    const batch = document.createDocumentFragment();
     for (let i = 0; i < total; i++) {
       const star = document.createElement('span');
-      star.className = 'falling-star';
-      const size = small ? 16 + Math.random() * 18 : 18 + Math.random() * 24;
-      star.style.left = (3 + Math.random() * 94).toFixed(2) + 'vw';
+      star.className = touch ? 'falling-star touch-star' : 'falling-star';
+      star.setAttribute('aria-hidden', 'true');
+      const size = touch ? 12 + Math.random() * 12 : small ? 16 + Math.random() * 18 : 18 + Math.random() * 24;
+      if (touch) {
+        star.style.left = (touch.clientX - size / 2 + (Math.random() - .5) * 32) + 'px';
+        star.style.top = (touch.clientY - size / 2 - 16) + 'px';
+      } else {
+        star.style.left = (3 + (i + Math.random()) * 90 / total).toFixed(2) + 'vw';
+        // 第一批星星在首帧已进入屏幕，其余从上方陆续落下。
+        star.style.setProperty('--fall-delay', (i % 2 ? Math.random() * .5 : -.22 - Math.random() * .3).toFixed(2) + 's');
+      }
       star.style.width = size.toFixed(1) + 'px';
       star.style.height = size.toFixed(1) + 'px';
-      star.style.setProperty('--fall-duration', (2.8 + Math.random() * 2.4).toFixed(2) + 's');
-      star.style.setProperty('--fall-delay', (Math.random() * 0.55).toFixed(2) + 's');
-      star.style.setProperty('--fall-drift', (Math.random() * 160 - 80).toFixed(0) + 'px');
+      star.style.setProperty('--fall-duration', (touch ? .85 + Math.random() * .55 : 2.8 + Math.random() * 2.4).toFixed(2) + 's');
+      star.style.setProperty('--fall-drift', ((Math.random() - .5) * (touch ? 80 : 160)).toFixed(0) + 'px');
       star.style.setProperty('--fall-spin', ((Math.random() > 0.5 ? 1 : -1) * (180 + Math.random() * 300)).toFixed(0) + 'deg');
       star.style.setProperty('--fall-scale', (0.85 + Math.random() * 0.45).toFixed(2));
       star.style.setProperty('--twinkle-delay', (Math.random() * 0.8).toFixed(2) + 's');
-      star.dataset.born = String(now);
       star.innerHTML = starMarkup();
-      document.body.appendChild(star);
+      batch.appendChild(star);
       const cleanup = () => star.remove();
-      star.addEventListener('animationend', event => {
-        if (event.target === star) cleanup();
-      });
-      setTimeout(cleanup, 7000);
+      star.addEventListener('animationend', cleanup, { once: true });
+      star.addEventListener('animationcancel', cleanup, { once: true });
     }
+    document.body.appendChild(batch);
   }
 
   function syncStarToggle() {
@@ -620,9 +628,23 @@
     }
   });
 
+  // 原生滚动开始后浏览器会取消 pointermove，使用被动触摸监听保留滑动反馈。
+  const noStars = 'button, a, input, textarea, select, label, summary, [data-no-stars]';
+  let lastTrail = 0;
+  function followTouch(event) {
+    if (!state.stars || event.touches.length !== 1 || event.target.closest(noStars)) return;
+    const start = event.type === 'touchstart';
+    const now = performance.now();
+    if (!start && now - lastTrail < 42) return;
+    lastTrail = now;
+    spawnStarShower(start ? 2 : 1, event.touches[0]);
+  }
+  document.addEventListener('touchstart', followTouch, { passive: true });
+  document.addEventListener('touchmove', followTouch, { passive: true });
+
   document.addEventListener('click', event => {
     if (!state.stars || event.button > 0) return;
-    if (event.target.closest('button, a, input, textarea, select, label, summary, .question-card, [data-no-stars]')) return;
+    if (event.target.closest(noStars + ', .question-card')) return;
     const now = Date.now();
     if (now - lastShower < 360) return;
     lastShower = now;
@@ -660,12 +682,14 @@
   });
 
   /* ---------- 阅读字号 ---------- */
+  const minSize = -3;
+  const maxSize = 3;
   let size = 0;
   function adjustSize(change) {
-    size = Math.min(3, Math.max(-1, size + change));
+    size = Math.min(maxSize, Math.max(minSize, size + change));
     document.documentElement.style.setProperty('--size-offset', `${size * 2}px`);
     $$('[data-size]').forEach(button => {
-      button.disabled = Number(button.dataset.size) < 0 ? size === -1 : size === 3;
+      button.disabled = Number(button.dataset.size) < 0 ? size === minSize : size === maxSize;
     });
     try { global.localStorage.setItem('may-reading-size', String(size)); } catch {}
     requestScrollUpdate();
@@ -692,9 +716,7 @@
     renderQuestions();
     adjustSize(0);
     updateScrollUI();
-
-
-
+    spawnStarShower();
   }
 
   if (document.readyState === 'loading') {
